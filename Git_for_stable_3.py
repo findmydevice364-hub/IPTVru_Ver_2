@@ -1,3 +1,882 @@
+#!/usr/bin/env python3
+# coding: utf-8
+"""
+==============================================================================
+Project:         findmydevice364-hub_lab
+Owner:           #Phoenix89S_Lab©
+Public Name:     Phoenix Hub "Baryshnikov"
+
+Version:         3.8.0-alpha.2
+VersionCode:     31.8.0.2
+Build ID:        P3100-A2-20261201
+Release channel: ALPHA
+Revision:        32-BASE-A1-REBUILD-HLS-DREG-PARTS
+
+File:            git_bot_for_stable.py
+
+30-source IPTV collector, validation pipeline, RTRS normalizer,
+Chebur catch-up preservation, Disney HLS handling and DREG split logging.
+
+DREG:
+    DREG_SKALA_4_0
+    DREG_TITAN_2_8
+    DREG_COMMON
+
+POLICY:
+- Ordinary donors are not globally deduplicated.
+- HVK is a special unique-URL fallback donor.
+- Only explicit 18+ blacklist filtering is applied.
+- Entry-level M3U directives are preserved.
+- HLS media segments are not interpreted as TV channels.
+- Inconclusive stream checks are retained.
+- Existing playlist entries are revalidated on every rebuild.
+- Output files are replaced atomically, never append-grown.
+- MP3 Moscow and Sevastopol profiles are independent.
+==============================================================================
+"""
+
+import os
+import re
+import sys
+import json
+import time
+import uuid
+import shutil
+import tarfile
+import platform
+import tempfile
+import threading
+import subprocess
+import urllib.request
+import urllib.error
+
+from urllib.parse import urlsplit, urlunsplit
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+
+# =============================================================================
+# BUILD METADATA
+# =============================================================================
+
+VERSION = "3.8.0-alpha.2"
+VERSION_CODE = "31.8.0.2"
+BUILD_ID = "P3100-A2-20261201"
+RELEASE_CHANNEL = "ALPHA"
+REVISION = "32-BASE-A1-REBUILD-HLS-DREG-PARTS"
+
+PROJECT_NAME = 'Phoenix Hub "Baryshnikov"'
+SCRIPT_NAME = "git_bot_for_stable.py"
+
+
+# =============================================================================
+# DONOR URLS — 30 SOURCES (29 NORMAL + HVK)
+# =============================================================================
+
+SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "Phoenix89S/IpTV_playlist_2026Ru/main/ngenix_found_1.m3u"
+)
+SECOND_SOURCE_URL = (
+    "https://raw.githubusercontent.com/Free-TV/IPTV/"
+    "refs/heads/master/playlists/playlist_russia.m3u8"
+)
+THIRD_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "Phoenix89S/Mir-IpTV-Ru-/main/Super_RTRS_2026.m3u"
+)
+TEST_CHANNELS_URL = (
+    "https://raw.githubusercontent.com/"
+    "Phoenix89S/IpTV_playlist_2026Ru/gh-pages/test_channels.m3u"
+)
+FIFTH_SOURCE_URL = "https://iptv.org.ua/iptv/avto-full.m3u"
+SIXTH_SOURCE_URL = "https://smart-iptv.ru/russia.m3u"
+SEVENTH_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "Dmitryi55/ruIPTV/main/IPTVru.m3u"
+)
+EIGHTH_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "findmydevice364-hub/zala/main/zala_N.m3u"
+)
+NINTH_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "findmydevice364-hub/zala/main/find_output/04_final/"
+    "AGGREGATED_MASTER.m3u"
+)
+
+CHEBUR_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "spartvan/iptvrus/dh-pages/Чебур.NET_2.m3u"
+)
+ELEVENTH_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "vvv1negret/iptvru/main/IPTVru.m3u"
+)
+TWELFTH_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "artem-art998/IPTVru/main/iptv126.m3u"
+)
+DISNEY_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "kanaldisneyplus/Disney_iptvRU/main/hls/playlist.m3u8"
+)
+HVK_CONTROL_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "findmydevice364-hub/zala/main/hvk.m3u"
+)
+CHANNELS_INVENTORY_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "findmydevice364-hub/zala/main/find_output/03_channels/"
+    "channels_inventory.m3u"
+)
+ALISKA_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "findmydevice364-hub/zala/main/Aliska.m3u"
+)
+VASIL_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "vasil133767-afk/my-iptv/main/playlist.m3u"
+)
+
+OSOBO_B_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "findmydevice364-hub/zala/main/osobo/B.m3u"
+)
+OSOBO_DDD_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "findmydevice364-hub/zala/main/osobo/DDD.m3u"
+)
+OSOBO_HH1_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "findmydevice364-hub/zala/main/osobo/HH (1).m3u"
+)
+OSOBO_HH_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "findmydevice364-hub/zala/main/osobo/HH.m3u"
+)
+OSOBO_PL1_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "findmydevice364-hub/zala/main/osobo/PL1.m3u"
+)
+OSOBO_RAPID_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "findmydevice364-hub/zala/main/osobo/RAPID.m3u"
+)
+OSOBO_RO_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "findmydevice364-hub/zala/main/osobo/RO.m3u"
+)
+OSOBO_T_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "findmydevice364-hub/zala/main/osobo/T.m3u"
+)
+OSOBO_CHANNELS_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "findmydevice364-hub/zala/main/osobo/channels.m3u"
+)
+OSOBO_LIST_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "findmydevice364-hub/zala/main/osobo/list.m3u"
+)
+OSOBO_PLAYLIST2_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "findmydevice364-hub/zala/main/osobo/playlist(2).m3u"
+)
+OSOBO_PLAYLIST_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "findmydevice364-hub/zala/main/osobo/playlist.m3u"
+)
+OSOBO_WET_SOURCE_URL = (
+    "https://raw.githubusercontent.com/"
+    "findmydevice364-hub/zala/main/osobo/weT.m3u"
+)
+
+
+# Environment overrides for every donor.
+for _source_name in (
+    "SOURCE_URL",
+    "SECOND_SOURCE_URL",
+    "THIRD_SOURCE_URL",
+    "TEST_CHANNELS_URL",
+    "FIFTH_SOURCE_URL",
+    "SIXTH_SOURCE_URL",
+    "SEVENTH_SOURCE_URL",
+    "EIGHTH_SOURCE_URL",
+    "NINTH_SOURCE_URL",
+    "CHEBUR_SOURCE_URL",
+    "ELEVENTH_SOURCE_URL",
+    "TWELFTH_SOURCE_URL",
+    "DISNEY_SOURCE_URL",
+    "HVK_CONTROL_SOURCE_URL",
+    "CHANNELS_INVENTORY_SOURCE_URL",
+    "ALISKA_SOURCE_URL",
+    "VASIL_SOURCE_URL",
+    "OSOBO_B_SOURCE_URL",
+    "OSOBO_DDD_SOURCE_URL",
+    "OSOBO_HH1_SOURCE_URL",
+    "OSOBO_HH_SOURCE_URL",
+    "OSOBO_PL1_SOURCE_URL",
+    "OSOBO_RAPID_SOURCE_URL",
+    "OSOBO_RO_SOURCE_URL",
+    "OSOBO_T_SOURCE_URL",
+    "OSOBO_CHANNELS_SOURCE_URL",
+    "OSOBO_LIST_SOURCE_URL",
+    "OSOBO_PLAYLIST2_SOURCE_URL",
+    "OSOBO_PLAYLIST_SOURCE_URL",
+    "OSOBO_WET_SOURCE_URL",
+):
+    globals()[_source_name] = os.environ.get(
+        _source_name, globals()[_source_name]
+    )
+
+
+# =============================================================================
+# RUNTIME CONFIGURATION
+# =============================================================================
+
+def env_bool(name, default):
+    return os.environ.get(
+        name, str(default)
+    ).strip().lower() in ("1", "true", "yes", "on")
+
+
+SKIP_PUSH = env_bool("SKIP_PUSH", True)
+
+TARGET_PUSH_BRANCH = os.environ.get(
+    "TARGET_PUSH_BRANCH", "gh-pages-2"
+).strip()
+
+DREG_INCLUDE_IN_GIT = env_bool("DREG_INCLUDE_IN_GIT", True)
+
+MAX_SOURCE_WORKERS = max(1, int(os.environ.get("MAX_SOURCE_WORKERS", "15")))
+MAX_STREAM_WORKERS = max(1, int(os.environ.get("MAX_STREAM_WORKERS", "12")))
+MAX_RTRS_WORKERS = max(1, int(os.environ.get("MAX_RTRS_WORKERS", "8")))
+
+FETCH_TIMEOUT = max(1, int(os.environ.get("FETCH_TIMEOUT", "45")))
+FETCH_ATTEMPTS = max(1, int(os.environ.get("FETCH_ATTEMPTS", "5")))
+STREAM_TIMEOUT = max(1, int(os.environ.get("STREAM_TIMEOUT", "12")))
+FFPROBE_TIMEOUT = max(1, int(os.environ.get("FFPROBE_TIMEOUT", "20")))
+
+DREG_PART_MAX_BYTES = max(
+    64 * 1024,
+    int(os.environ.get("DREG_PART_MAX_BYTES", str(8 * 1024 * 1024))),
+)
+DREG_MAX_PARTS = 4
+
+
+# =============================================================================
+# OUTPUT FILES
+# =============================================================================
+
+TARGET_MIR = "IPTVmir.m3u8"
+TARGET_STABLE_LEGACY = "legacy/IPTVstable.m3u8"
+TARGET_STABLE = "stable.m3u"
+TARGET_RTRS_STABLE = "RTRS_stable.m3u8"
+
+LOG_DIR = "logs"
+
+LOG_NAMES = {
+    "COMMON": "DREG_COMMON",
+    "SKALA": "DREG_SKALA_4_0",
+    "TITAN": "DREG_TITAN_2_8",
+}
+
+
+# =============================================================================
+# INDEPENDENT MP3 PROFILES
+# =============================================================================
+
+# These profiles intentionally start without guessed sources or channel maps.
+# Configure their independent source URLs using environment variables.
+# They are never merged into the four ordinary IPTV targets.
+
+def parse_env_url_list(name):
+    value = os.environ.get(name, "").strip()
+    if not value:
+        return []
+    return [item.strip() for item in value.split(";") if item.strip()]
+
+
+MP3_PROFILES = {
+    "MOSCOW": {
+        "title": "MP3 Moscow",
+        "target": os.environ.get(
+            "MP3_MOSCOW_OUTPUT", "MP3_Moscow.m3u8"
+        ),
+        "sources": parse_env_url_list("MP3_MOSCOW_SOURCE_URLS"),
+        "group": "Радио Москва",
+        "channel_map": {},
+        "category_order": ["Новости", "Музыка", "Прочее"],
+    },
+    "SEVASTOPOL": {
+        "title": "MP3 Sevastopol",
+        "target": os.environ.get(
+            "MP3_SEVASTOPOL_OUTPUT", "MP3_Sevastopol.m3u8"
+        ),
+        "sources": parse_env_url_list("MP3_SEVASTOPOL_SOURCE_URLS"),
+        "group": "Радио Севастополь",
+        "channel_map": {},
+        "category_order": ["Новости", "Музыка", "Прочее"],
+    },
+}
+
+
+# =============================================================================
+# 18+ BLACKLIST — NO OTHER CONTENT FILTERS
+# =============================================================================
+
+BLACKLIST = {
+    "playboy",
+    "erox",
+    "blue hustler",
+    "barely legal",
+    "adult",
+    "private",
+    "penthouse",
+    "senstv",
+    "o-la-la",
+    "xxx",
+    "18+",
+    "porn",
+    "hustler",
+}
+
+
+# =============================================================================
+# RTRS CHANNEL MAP — SD/HD + ALIASES
+# =============================================================================
+
+_RTRS_NAMES = [
+    "Первый канал",
+    "Россия 1",
+    "Матч ТВ",
+    "НТВ",
+    "Пятый канал",
+    "Россия К",
+    "Россия 24",
+    "Карусель",
+    "ОТР",
+    "ТВ Центр",
+    "РЕН ТВ",
+    "Спас",
+    "СТС",
+    "Домашний",
+    "ТВ-3",
+    "Пятница!",
+    "Звезда",
+    "Мир",
+    "ТНТ",
+    "Муз-ТВ",
+]
+
+RTRS_CHANNELS_MAP = {}
+
+for _index, _channel_name in enumerate(_RTRS_NAMES, 1):
+    _key = _channel_name.casefold().replace("ё", "е")
+    RTRS_CHANNELS_MAP[_key] = (
+        "РТРС SD",
+        f"{_index}.SD {_channel_name}",
+        _index,
+    )
+    RTRS_CHANNELS_MAP[_key + " hd"] = (
+        "РТРС HD",
+        f"{_index}.HD {_channel_name} HD",
+        100 + _index,
+    )
+
+RTRS_CHANNELS_MAP.update({
+    "твц": ("РТРС SD", "10.SD ТВ Центр", 10),
+    "твц hd": ("РТРС HD", "10.HD ТВ Центр HD", 110),
+    "тв3": ("РТРС SD", "15.SD ТВ-3", 15),
+    "тв 3": ("РТРС SD", "15.SD ТВ-3", 15),
+    "тв3 hd": ("РТРС HD", "15.HD ТВ-3 HD", 115),
+    "тв 3 hd": ("РТРС HD", "15.HD ТВ-3 HD", 115),
+})
+
+
+# =============================================================================
+# THEMATIC CLASSIFICATION
+# =============================================================================
+
+CATEGORY_RULES = [
+    ("Новости", [
+        "новост", "news", "россия 24", "рбк", "rbc",
+        "известия", "жизнь", "москва 24", "миротворец",
+        "rt", "russia today", "bbc", "cnn", "euronews",
+        "tv rain", "дождь", "current time", "наст. время",
+        "360", "life", "life news",
+    ]),
+    ("Музыка", [
+        "муз", "music", "радио", "radio", "hit", "mtv",
+        "vh1", "jazz", "rock", "dance", "hip-hop",
+        "hiphop", "shanson", "шансон", "europa plus",
+        "love radio", "bridge", "bridge tv", "ru.tv",
+        "music box",
+    ]),
+    ("Детские", [
+        "дет", "kids", "cartoon", "мульт", "карусель",
+        "disney", "nickelodeon", "baby", "детский",
+        "мультик", "cartoon network", "nick jr",
+        "мультиландия",
+    ]),
+    ("Кино", [
+        "кино", "movie", "film", "cinema", "фильм",
+        "кинохит", "кинопремьера", "premiere",
+        "киносемья", "kino", "fox", "hbo", "amc",
+        "sony", "кинопоказ", "кинокомедия",
+        "индийское кино", "наше кино",
+    ]),
+    ("Еда", [
+        "еда", "food", "кулинар", "кухня", "кухон",
+        "рецепт", "рецепты", "cooking", "cook",
+        "chef", "gastro", "гастроном", "food network",
+        "food tv", "вкусно", "готовим", "готовка",
+        "телекафе", "кухня тв", "кулинария",
+    ]),
+    ("Познавательные", [
+        "познават", "discovery", "national geographic",
+        "nat geo", "history", "animal", "наука", "doc",
+        "докум", "viasat", "viasat history",
+        "viasat nature", "animal planet",
+        "discovery science",
+    ]),
+    ("Развлекательные", [
+        "развлек", "comedy", "юмор", "тв3", "пятница",
+        "тнт", "ctc", "стс", "юморист", "квн",
+        "comedy club", "тнт4", "2x2",
+    ]),
+    ("Научные", [
+        "науч", "science", "cosmos", "space", "tech",
+        "техно", "наука 2.0", "science 2.0",
+        "galaxy", "cosmos tv",
+    ]),
+]
+
+CATEGORY_ORDER = [
+    "Новости",
+    "Музыка",
+    "Детские",
+    "Кино",
+    "Еда",
+    "Познавательные",
+    "Развлекательные",
+    "Научные",
+    "Прочее",
+]
+
+
+# =============================================================================
+# DREG — SPLIT JOURNALS, SHARED CHRONOLOGY
+# =============================================================================
+
+class SplitJournal:
+    """
+    Rotating UTF-8 JSONL journal.
+
+    Files:
+        DREG_COMMON_part_1.txt ... DREG_COMMON_part_4.txt
+        DREG_SKALA_4_0_part_1.txt ... _part_4.txt
+        DREG_TITAN_2_8_part_1.txt ... _part_4.txt
+
+    The first three parts respect DREG_PART_MAX_BYTES. The fourth part is
+    an overflow part and is allowed to exceed the configured size so that
+    events are never silently discarded.
+    """
+
+    def __init__(self, stem):
+        self.stem = stem
+        self.part = 1
+        self.handle = None
+        self.paths = []
+        self.overflow_warned = False
+        os.makedirs(LOG_DIR, exist_ok=True)
+        self._open_part(1, truncate=True)
+
+    def _path(self, part):
+        return os.path.join(
+            LOG_DIR,
+            f"{self.stem}_part_{part}.txt",
+        )
+
+    def _open_part(self, part, truncate=False):
+        if self.handle:
+            try:
+                self.handle.flush()
+                self.handle.close()
+            except Exception:
+                pass
+
+        self.part = part
+        path = self._path(part)
+        mode = "w" if truncate else "a"
+        self.handle = open(
+            path,
+            mode,
+            encoding="utf-8",
+            buffering=1,
+        )
+
+        if path not in self.paths:
+            self.paths.append(path)
+
+    def write(self, line):
+        encoded_size = len((line + "\n").encode("utf-8"))
+
+        try:
+            current_size = os.path.getsize(self._path(self.part))
+        except OSError:
+            current_size = 0
+
+        if (
+            self.part < DREG_MAX_PARTS
+            and current_size > 0
+            and current_size + encoded_size > DREG_PART_MAX_BYTES
+        ):
+            self._open_part(self.part + 1, truncate=True)
+
+        elif (
+            self.part == DREG_MAX_PARTS
+            and not self.overflow_warned
+            and current_size + encoded_size > DREG_PART_MAX_BYTES
+        ):
+            self.overflow_warned = True
+            try:
+                sys.__stderr__.write(
+                    f"[DREG] {self.stem}: достигнут лимит "
+                    f"{DREG_MAX_PARTS} частей; часть 4 продолжит "
+                    "принимать записи, чтобы не терять события.\n"
+                )
+                sys.__stderr__.flush()
+            except Exception:
+                pass
+
+        self.handle.write(line + "\n")
+        self.handle.flush()
+
+    def close(self):
+        if self.handle:
+            try:
+                self.handle.flush()
+                self.handle.close()
+            except Exception:
+                pass
+            self.handle = None
+
+
+class DREGManager:
+    """Thread-safe DREG with identical SKALA/TITAN records in COMMON."""
+
+    def __init__(self):
+        self.run_id = uuid.uuid4().hex[:12].upper()
+        self.seq = 0
+        self.lock = threading.RLock()
+        self.enabled = True
+        self.journals = {}
+
+        try:
+            for key, stem in LOG_NAMES.items():
+                self.journals[key] = SplitJournal(stem)
+        except Exception as exc:
+            self.enabled = False
+            self.close()
+            try:
+                sys.__stderr__.write(f"DREG initialization failed: {exc}\n")
+            except Exception:
+                pass
+
+    def close(self):
+        for journal in self.journals.values():
+            try:
+                journal.close()
+            except Exception:
+                pass
+
+    def _write(self, key, serialized):
+        journal = self.journals.get(key)
+        if journal:
+            try:
+                journal.write(serialized)
+            except Exception:
+                pass
+
+    def log(self, system, event, level="INFO", **fields):
+        if not self.enabled:
+            return
+
+        with self.lock:
+            self.seq += 1
+            record = {
+                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "run_id": self.run_id,
+                "seq": self.seq,
+                "system": system,
+                "level": level,
+                "event": event,
+                "fields": fields,
+            }
+
+            serialized = json.dumps(
+                record, ensure_ascii=False, default=str
+            )
+
+            if system == "DREG_SKALA_4_0":
+                self._write("SKALA", serialized)
+                self._write("COMMON", serialized)
+            elif system == "DREG_TITAN_2_8":
+                self._write("TITAN", serialized)
+                self._write("COMMON", serialized)
+            else:
+                self._write("COMMON", serialized)
+
+    def console(self, stream_name, value):
+        if value:
+            self.log(
+                "DREG_COMMON",
+                "CONSOLE",
+                stream=stream_name,
+                text=value.rstrip("\n"),
+            )
+
+    def flush(self):
+        with self.lock:
+            for journal in self.journals.values():
+                try:
+                    if journal.handle:
+                        journal.handle.flush()
+                except Exception:
+                    pass
+
+
+class DREGConsoleTee:
+    """Mirror stdout/stderr to the original console and DREG_COMMON."""
+
+    def __init__(self, original, manager, stream_name):
+        self.original = original
+        self.manager = manager
+        self.stream_name = stream_name
+        self.buffer = ""
+
+    def write(self, value):
+        result = self.original.write(value)
+
+        try:
+            self.buffer += value
+            while "\n" in self.buffer:
+                line, self.buffer = self.buffer.split("\n", 1)
+                self.manager.console(self.stream_name, line)
+        except Exception:
+            pass
+
+        return result
+
+    def flush(self):
+        try:
+            self.original.flush()
+        except Exception:
+            pass
+
+        if self.buffer:
+            try:
+                self.manager.console(self.stream_name, self.buffer)
+            except Exception:
+                pass
+            self.buffer = ""
+
+    def isatty(self):
+        return (
+            self.original.isatty()
+            if hasattr(self.original, "isatty")
+            else False
+        )
+
+    def fileno(self):
+        return self.original.fileno()
+
+    @property
+    def encoding(self):
+        return getattr(self.original, "encoding", "utf-8")
+
+    def writable(self):
+        return True
+
+
+DREG = None
+_ORIGINAL_STDOUT = sys.stdout
+_ORIGINAL_STDERR = sys.stderr
+
+
+def start_dreg():
+    global DREG
+
+    if DREG is not None:
+        return
+
+    DREG = DREGManager()
+
+    if DREG.enabled:
+        sys.stdout = DREGConsoleTee(
+            _ORIGINAL_STDOUT, DREG, "stdout"
+        )
+        sys.stderr = DREGConsoleTee(
+            _ORIGINAL_STDERR, DREG, "stderr"
+        )
+
+    DREG.log(
+        "DREG_COMMON",
+        "RUN_START",
+        version=VERSION,
+        version_code=VERSION_CODE,
+        build_id=BUILD_ID,
+        release_channel=RELEASE_CHANNEL,
+        revision=REVISION,
+        run_id=DREG.run_id,
+        skip_push=SKIP_PUSH,
+        target_branch=TARGET_PUSH_BRANCH,
+        python=platform.python_version(),
+        platform=platform.platform(),
+        source_count=30,
+        dreg_part_max_bytes=DREG_PART_MAX_BYTES,
+        dreg_max_parts=DREG_MAX_PARTS,
+    )
+
+    DREG.log(
+        "DREG_SKALA_4_0",
+        "SKALA_INITIALIZED",
+        description="Operational event chronology initialized",
+    )
+
+    DREG.log(
+        "DREG_TITAN_2_8",
+        "TITAN_INITIALIZED",
+        description="Extended diagnostic journal initialized",
+    )
+
+
+def dlog(system, event, level="INFO", **fields):
+    try:
+        if DREG is not None:
+            DREG.log(system, event, level, **fields)
+    except Exception:
+        pass
+
+
+def stop_dreg_for_git():
+    """Flush and close journals before Git stages their final snapshot."""
+    global DREG
+
+    if DREG is None:
+        return
+
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+
+    sys.stdout = _ORIGINAL_STDOUT
+    sys.stderr = _ORIGINAL_STDERR
+
+    try:
+        DREG.flush()
+        DREG.close()
+    except Exception:
+        pass
+
+
+def get_dreg_files():
+    files = []
+    if not os.path.isdir(LOG_DIR):
+        return files
+
+    for filename in sorted(os.listdir(LOG_DIR)):
+        if filename.startswith((
+            "DREG_COMMON_part_",
+            "DREG_SKALA_4_0_part_",
+            "DREG_TITAN_2_8_part_",
+        )) and filename.endswith(".txt"):
+            path = os.path.join(LOG_DIR, filename)
+            if os.path.isfile(path):
+                files.append(path)
+
+    return files
+
+
+# =============================================================================
+# SHARED STREAM CHECK CACHE
+# =============================================================================
+
+_STREAM_CHECK_CACHE = {}
+_STREAM_CHECK_IN_PROGRESS = {}
+_STREAM_CHECK_LOCK = threading.Lock()
+
+
+# =============================================================================
+# GIT UTILITIES
+# =============================================================================
+
+def run(cmd, cwd=None, check=True):
+    try:
+        return subprocess.run(
+            cmd,
+            cwd=cwd,
+            check=check,
+            capture_output=True,
+            text=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        print(f"Команда {' '.join(cmd)} завершилась с ошибкой: {exc}")
+        print(f"stderr:\n{exc.stderr}")
+
+        dlog(
+            "DREG_SKALA_4_0",
+            "COMMAND_FAILED",
+            "ERROR",
+            command=cmd,
+            stderr=exc.stderr,
+            returncode=exc.returncode,
+        )
+        raise
+
+
+def git_is_clean():
+    result = run(
+        ["git", "status", "--porcelain", "--untracked-files=all"],
+        check=True,
+    )
+
+    remaining = []
+
+    for line in result.stdout.splitlines():
+        path = line[3:].replace("\\", "/") if len(line) >= 4 else ""
+
+        if path.startswith("logs/"):
+            continue
+
+        remaining.append(line)
+
+    return not remaining
+
+
+def ensure_on_branch(branch=TARGET_PUSH_BRANCH):
+    if not branch or branch.startswith("-"):
+        raise ValueError(f"Некорректное имя ветки: {branch!r}")
+
+    run(["git", "fetch", "origin", branch])
+
+    local_exists = subprocess.run(
+        ["git", "show-ref", "--verify", f"refs/heads/{branch}"],
+        capture_output=True,
+        text=True,
+    ).returncode == 0
+
+    if local_exists:
+        run(["git", "checkout", branch])
+    else:
+        run(["git", "checkout", "-b", branch, f"origin/{branch}"])
+
+    run(["git", "pull", "--ff-only", "origin", branch])
+
 # =============================================================================
 # NETWORK FETCH
 # =============================================================================

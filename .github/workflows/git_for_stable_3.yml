@@ -1,15 +1,16 @@
-name: git_bot_for_stable.py
+
+name: Phoenix Hub Baryshnikov
 
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 1 * * *"   # 03:00 Калининград (UTC+2)
+    - cron: "0 1 * * *" # 03:00 Калининград (UTC+2)
 
 permissions:
   contents: write
 
 concurrency:
-  group: git-bot-for-stable
+  group: baryshnikov-external-run
   cancel-in-progress: false
 
 jobs:
@@ -19,7 +20,7 @@ jobs:
     timeout-minutes: 360
 
     steps:
-      - name: Checkout repository
+      - name: Checkout destination repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -30,36 +31,37 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install dependencies
+      - name: Download Git_for_stable_3.py
+        shell: bash
         run: |
-          python -m pip install --upgrade pip
-          if [ -f requirements.txt ]; then
-            pip install -r requirements.txt
-          fi
+          set -euo pipefail
 
-      # Запускаем именно тот файл, который лежит в репозитории
-      - name: Run bot (SKIP_PUSH)
+          curl -fL --retry 5 --retry-delay 3 \
+            "https://raw.githubusercontent.com/findmydevice364-hub/IPTVru_Ver_2/refs/heads/gh-pages/Git_for_stable_3.py" \
+            -o Git_for_stable_3.py
+
+          test -s Git_for_stable_3.py
+          echo "Python script downloaded:"
+          wc -l Git_for_stable_3.py
+
+      - name: Run Phoenix Hub Baryshnikov
         env:
           SKIP_PUSH: "true"
           DREG_INCLUDE_IN_GIT: "false"
-          # Можно переопределить ветку, если нужно
-          # TARGET_PUSH_BRANCH: "gh-pages"
+          PYTHONUNBUFFERED: "1"
         run: |
           python -u Git_for_stable_3.py
 
-      # ---- Логи в артефакты ----
-      - name: Upload DREG logs as artifacts
+      - name: Upload DREG logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: dreg-logs-${{ github.run_id }}
-          path: |
-            logs/
+          name: baryshnikov-dreg-${{ github.run_id }}
+          path: logs/
           retention-days: 14
           if-no-files-found: ignore
 
-      # ---- Коммитим только плейлисты ----
-      - name: Commit and push only playlists
+      - name: Commit and push playlists
         if: success()
         shell: bash
         run: |
@@ -78,14 +80,18 @@ jobs:
           )
 
           to_add=()
-          for f in "${PLAYLISTS[@]}"; do
-            if [ -f "$f" ]; then
-              to_add+=("$f")
+
+          for file in "${PLAYLISTS[@]}"; do
+            if [ -s "$file" ]; then
+              to_add+=("$file")
+              echo "Found: $file"
+            else
+              echo "Not found or empty: $file"
             fi
           done
 
-          if [ ${#to_add[@]} -eq 0 ]; then
-            echo "No playlist files found."
+          if [ "${#to_add[@]}" -eq 0 ]; then
+            echo "::warning::No playlists found."
             exit 0
           fi
 
@@ -96,28 +102,27 @@ jobs:
             exit 0
           fi
 
-          git commit -m "chore: update playlists via Git_for_stable_3.py ($(date -u +%Y-%m-%d))"
+          git commit -m "chore: update IPTV playlists ($(date -u +%Y-%m-%d))"
 
-          # Пушим в ту ветку, из которой запущен workflow
           BRANCH="${GITHUB_REF_NAME}"
-          echo "Pushing to branch: $BRANCH"
+          echo "Destination branch: $BRANCH"
 
           for attempt in 1 2 3; do
             echo "Push attempt ${attempt}/3"
+
             git fetch origin "$BRANCH"
 
             if ! git rebase "origin/$BRANCH"; then
-              echo "::error::Rebase conflict detected."
+              echo "::error::Rebase conflict."
               git rebase --abort || true
               exit 1
             fi
 
             if git push origin "HEAD:$BRANCH"; then
-              echo "Push successful."
+              echo "Playlist commit pushed successfully."
               exit 0
             fi
 
-            echo "Push rejected. Retrying..."
             sleep 5
           done
 

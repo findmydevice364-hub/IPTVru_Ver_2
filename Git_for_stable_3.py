@@ -1,4 +1,925 @@
 # =============================================================================
+# NETWORK FETCH
+# =============================================================================
+
+def _decode_response(raw_data):
+    for encoding in ("utf-8-sig", "utf-8", "cp1251", "latin-1"):
+        try:
+            return raw_data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return raw_data.decode("utf-8", errors="replace")
+
+
+def fetch_url(url, timeout=FETCH_TIMEOUT, attempts=FETCH_ATTEMPTS):
+    if not url:
+        return ""
+
+    last_error = None
+
+    headers = {
+        "User-Agent": "Mozilla/5.0 (compatible; PhoenixBaryshnikov/3.8)",
+        "Accept": "*/*",
+        "Cache-Control": "no-cache",
+    }
+
+    for attempt in range(1, attempts + 1):
+        started = time.monotonic()
+
+        dlog(
+            "DREG_TITAN_2_8",
+            "FETCH_ATTEMPT",
+            url=url,
+            attempt=attempt,
+            max_attempts=attempts,
+        )
+
+        try:
+            request = urllib.request.Request(url, headers=headers)
+
+            with urllib.request.urlopen(
+                request, timeout=timeout
+            ) as response:
+                raw_data = response.read()
+                content_length = response.headers.get("Content-Length")
+                status = getattr(response, "status", None)
+
+            if not raw_data:
+                raise ValueError("Источник вернул пустое тело")
+
+            if content_length:
+                expected = int(content_length)
+                if len(raw_data) != expected:
+                    raise ValueError(
+                        f"Неполная загрузка: {len(raw_data)}/{expected}"
+                    )
+
+            decoded = _decode_response(raw_data)
+
+            dlog(
+                "DREG_SKALA_4_0",
+                "DONOR_FETCH_SUCCESS",
+                url=url,
+                bytes=len(raw_data),
+                status=status,
+                elapsed=round(time.monotonic() - started, 3),
+            )
+
+            return decoded
+
+        except Exception as exc:
+            last_error = str(exc)
+
+            dlog(
+                "DREG_TITAN_2_8",
+                "FETCH_RETRY",
+                "WARNING",
+                url=url,
+                attempt=attempt,
+                error=last_error,
+            )
+
+            print(
+                f"Ошибка загрузки (попытка {attempt}/{attempts}): "
+                f"{url}: {exc}"
+            )
+
+            if attempt < attempts:
+                time.sleep(min(3 * attempt, 15))
+
+    dlog(
+        "DREG_SKALA_4_0",
+        "DONOR_FETCH_FAILED",
+        "ERROR",
+        url=url,
+        attempts=attempts,
+        error=last_error,
+    )
+
+    print(f"Донор не загружен после {attempts} попыток: {url}")
+    return ""
+
+
+# =============================================================================
+# HTTP VALIDATION — HEAD -> GET
+# =============================================================================
+
+def check_stream_alive_simple(url, timeout=STREAM_TIMEOUT):
+    """
+    Returns:
+        True  — HTTP endpoint returned readable media data.
+        False — both HTTP probes definitively returned 404/410.
+        None  — inconclusive; do not reject the candidate.
+    """
+
+    if not url or not url.lower().startswith(("http://", "https://")):
+        return None
+
+    headers = {
+        "User-Agent": "VLC/3.0.16 LibVLC/3.0.16",
+        "Accept": "*/*",
+    }
+
+    definitive_statuses = []
+    successful_http = False
+
+    # HEAD probe.
+    try:
+        request = urllib.request.Request(
+            url,
+            headers=headers,
+            method="HEAD",
+        )
+
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            status = getattr(response, "status", 200)
+
+            if 200 <= status < 400:
+                successful_http = True
+
+            dlog(
+                "DREG_TITAN_2_8",
+                "HTTP_HEAD_RESULT",
+                url=url,
+                status=status,
+            )
+
+    except urllib.error.HTTPError as exc:
+        if exc.code in (404, 410):
+            definitive_statuses.append(exc.code)
+
+        dlog(
+            "DREG_TITAN_2_8",
+            "HTTP_HEAD_ERROR",
+            "WARNING",
+            url=url,
+            status=exc.code,
+        )
+
+    except Exception as exc:
+        dlog(
+            "DREG_TITAN_2_8",
+            "HTTP_HEAD_INCONCLUSIVE",
+            "WARNING",
+            url=url,
+            error=str(exc),
+        )
+
+    # GET range probe. HEAD failure alone is not enough to reject a stream.
+    try:
+        get_headers = dict(headers)
+        get_headers["Range"] = "bytes=0-2047"
+
+        request = urllib.request.Request(
+            url,
+            headers=get_headers,
+            method="GET",
+        )
+
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            chunk = response.read(2048)
+            status = getattr(response, "status", 200)
+
+            if 200 <= status < 400 and chunk:
+                successful_http = True
+
+                dlog(
+                    "DREG_TITAN_2_8",
+                    "HTTP_GET_OK",
+                    url=url,
+                    status=status,
+                    bytes_read=len(chunk),
+                )
+
+    except urllib.error.HTTPError as exc:
+        if exc.code in (404, 410):
+            definitive_statuses.append(exc.code)
+
+        dlog(
+            "DREG_TITAN_2_8",
+            "HTTP_GET_ERROR",
+            "WARNING",
+            url=url,
+            status=exc.code,
+        )
+
+    except Exception as exc:
+        dlog(
+            "DREG_TITAN_2_8",
+            "HTTP_GET_INCONCLUSIVE",
+            "WARNING",
+            url=url,
+            error=str(exc),
+        )
+
+    if successful_http:
+        return True
+
+    if (
+        len(definitive_statuses) >= 2
+        and all(code in (404, 410) for code in definitive_statuses)
+    ):
+        return False
+
+    return None
+
+
+# =============================================================================
+# FFPROBE BOOTSTRAP
+# =============================================================================
+
+def ensure_ffprobe():
+    existing = shutil.which("ffprobe")
+
+    if existing:
+        dlog(
+            "DREG_SKALA_4_0",
+            "FFPROBE_FOUND",
+            path=existing,
+            bootstrap=False,
+        )
+        print(f"Найден системный ffprobe: {existing}")
+        return True
+
+    system = platform.system().lower()
+    machine = platform.machine().lower()
+
+    if system != "linux" or machine not in ("x86_64", "amd64"):
+        print(
+            "Автозагрузка ffprobe поддерживается только Linux x86_64. "
+            f"Текущая платформа: {system}/{machine}"
+        )
+
+        dlog(
+            "DREG_SKALA_4_0",
+            "FFPROBE_UNAVAILABLE",
+            "ERROR",
+            platform=f"{system}/{machine}",
+        )
+        return False
+
+    cache_dir = os.path.join(
+        os.path.expanduser("~"),
+        ".cache",
+        "iptv_bot_bin",
+    )
+    os.makedirs(cache_dir, exist_ok=True)
+
+    target = os.path.join(cache_dir, "ffprobe")
+
+    def activate(path):
+        try:
+            os.chmod(path, 0o755)
+
+            result = subprocess.run(
+                [path, "-version"],
+                capture_output=True,
+                text=True,
+                timeout=8,
+            )
+
+            if result.returncode:
+                return False
+
+            os.environ["PATH"] = (
+                cache_dir + os.pathsep + os.environ.get("PATH", "")
+            )
+            return True
+
+        except Exception:
+            return False
+
+    if os.path.isfile(target) and activate(target):
+        dlog(
+            "DREG_SKALA_4_0",
+            "FFPROBE_CACHE_READY",
+            path=target,
+        )
+        return True
+
+    try:
+        if os.path.exists(target):
+            os.remove(target)
+    except OSError:
+        pass
+
+    download_url = (
+        "https://johnvansickle.com/ffmpeg/releases/"
+        "ffmpeg-release-amd64-static.tar.xz"
+    )
+
+    archive_path = None
+    binary_path = None
+
+    try:
+        fd, archive_path = tempfile.mkstemp(
+            prefix="phoenix-ffmpeg-",
+            suffix=".tar.xz",
+        )
+        os.close(fd)
+
+        request = urllib.request.Request(
+            download_url,
+            headers={"User-Agent": "PhoenixBaryshnikovBootstrap/3.8"},
+        )
+
+        with urllib.request.urlopen(request, timeout=60) as response:
+            with open(archive_path, "wb") as output:
+                shutil.copyfileobj(response, output)
+
+        with tarfile.open(archive_path, mode="r:xz") as archive:
+            member = next(
+                (
+                    item for item in archive.getmembers()
+                    if item.isfile()
+                    and item.name.rstrip("/").endswith("/ffprobe")
+                ),
+                None,
+            )
+
+            if member is None:
+                raise RuntimeError("В архиве не найден ffprobe")
+
+            source = archive.extractfile(member)
+
+            if source is None:
+                raise RuntimeError("Не удалось прочитать ffprobe")
+
+            fd, binary_path = tempfile.mkstemp(
+                prefix="ffprobe-",
+                dir=cache_dir,
+            )
+
+            with os.fdopen(fd, "wb") as output, source:
+                shutil.copyfileobj(source, output)
+
+        os.chmod(binary_path, 0o755)
+
+        check = subprocess.run(
+            [binary_path, "-version"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+
+        if check.returncode:
+            raise RuntimeError("Скачанный ffprobe не запускается")
+
+        os.replace(binary_path, target)
+        binary_path = None
+
+        os.environ["PATH"] = (
+            cache_dir + os.pathsep + os.environ.get("PATH", "")
+        )
+
+        dlog(
+            "DREG_SKALA_4_0",
+            "FFPROBE_BOOTSTRAP_SUCCESS",
+            path=target,
+        )
+        return True
+
+    except Exception as exc:
+        dlog(
+            "DREG_SKALA_4_0",
+            "FFPROBE_BOOTSTRAP_FAILED",
+            "ERROR",
+            error=str(exc),
+        )
+        print(f"Не удалось подготовить ffprobe: {exc}")
+        return False
+
+    finally:
+        for path in (archive_path, binary_path):
+            if path:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+
+
+# =============================================================================
+# FFPROBE VALIDATION — TRI-STATE
+# =============================================================================
+
+def check_stream_quality_ffprobe(url, timeout=FFPROBE_TIMEOUT):
+    """
+    Returns:
+        True  — audio/video stream found.
+        False — successful probe, no audio/video streams.
+        None  — probe failed, timed out or inconclusive.
+    """
+
+    if not url or not url.lower().startswith(("http://", "https://")):
+        return None
+
+    if not shutil.which("ffprobe"):
+        return None
+
+    command = [
+        "ffprobe",
+        "-v", "error",
+        "-print_format", "json",
+        "-show_streams",
+        "-show_format",
+        "-rw_timeout", str(int(timeout * 1_000_000)),
+        url,
+    ]
+
+    try:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=timeout + 2,
+        )
+
+        if result.returncode:
+            dlog(
+                "DREG_TITAN_2_8",
+                "FFPROBE_INCONCLUSIVE",
+                "WARNING",
+                url=url,
+                returncode=result.returncode,
+                stderr=(result.stderr or "")[:500],
+            )
+            return None
+
+        data = json.loads(result.stdout or "{}")
+        streams = data.get("streams", [])
+
+        valid = any(
+            stream.get("codec_type") in ("audio", "video")
+            for stream in streams
+        )
+
+        dlog(
+            "DREG_TITAN_2_8",
+            "FFPROBE_RESULT",
+            url=url,
+            valid=valid,
+            stream_count=len(streams),
+        )
+
+        return valid
+
+    except subprocess.TimeoutExpired:
+        dlog(
+            "DREG_TITAN_2_8",
+            "FFPROBE_TIMEOUT",
+            "WARNING",
+            url=url,
+            timeout=timeout,
+        )
+        return None
+
+    except Exception as exc:
+        dlog(
+            "DREG_TITAN_2_8",
+            "FFPROBE_ERROR",
+            "WARNING",
+            url=url,
+            error=str(exc),
+        )
+        return None
+
+
+# =============================================================================
+# STREAM VALIDATION — ONE CHECK PER URL PER RUN
+# =============================================================================
+
+def check_stream_all(url):
+    """
+    Conservative policy:
+    - Positive HTTP or ffprobe result: retain.
+    - Inconclusive result: retain.
+    - Reject only when HTTP definitively reports 404/410 and ffprobe
+      successfully confirms absence of audio/video streams.
+    """
+
+    if not url or not url.lower().startswith(("http://", "https://")):
+        return False
+
+    with _STREAM_CHECK_LOCK:
+        if url in _STREAM_CHECK_CACHE:
+            result = _STREAM_CHECK_CACHE[url]
+
+            dlog(
+                "DREG_TITAN_2_8",
+                "STREAM_CACHE_HIT",
+                url=url,
+                result=result,
+            )
+            return result
+
+        event = _STREAM_CHECK_IN_PROGRESS.get(url)
+
+        if event is None:
+            event = threading.Event()
+            _STREAM_CHECK_IN_PROGRESS[url] = event
+            owner = True
+
+            dlog(
+                "DREG_TITAN_2_8",
+                "STREAM_CACHE_MISS",
+                url=url,
+            )
+        else:
+            owner = False
+
+            dlog(
+                "DREG_TITAN_2_8",
+                "STREAM_WAIT_FOR_CHECK",
+                url=url,
+            )
+
+    if not owner:
+        event.wait()
+
+        with _STREAM_CHECK_LOCK:
+            result = _STREAM_CHECK_CACHE.get(url, True)
+
+        dlog(
+            "DREG_TITAN_2_8",
+            "STREAM_WAIT_COMPLETE",
+            url=url,
+            result=result,
+        )
+        return result
+
+    valid = True
+
+    try:
+        http_result = check_stream_alive_simple(url)
+
+        if http_result is True:
+            valid = True
+            ffprobe_result = None
+        else:
+            ffprobe_result = check_stream_quality_ffprobe(url)
+
+            if ffprobe_result is True:
+                valid = True
+            elif http_result is False and ffprobe_result is False:
+                valid = False
+            else:
+                valid = True
+
+        dlog(
+            "DREG_SKALA_4_0",
+            "STREAM_VALIDATION_COMPLETE",
+            url=url,
+            http_result=http_result,
+            ffprobe_result=ffprobe_result,
+            valid=valid,
+        )
+
+        return valid
+
+    except Exception as exc:
+        valid = True
+
+        dlog(
+            "DREG_TITAN_2_8",
+            "STREAM_VALIDATION_EXCEPTION",
+            "WARNING",
+            url=url,
+            error=str(exc),
+            policy="inconclusive_preserved",
+        )
+        return valid
+
+    finally:
+        with _STREAM_CHECK_LOCK:
+            _STREAM_CHECK_CACHE[url] = valid
+
+            completed = _STREAM_CHECK_IN_PROGRESS.pop(url, None)
+            if completed is not None:
+                completed.set()
+
+
+# =============================================================================
+# M3U PARSER — ENTRY DIRECTIVES + HLS MASTER/MEDIA PROTECTION
+# =============================================================================
+
+PRESERVED_DIRECTIVE_PREFIXES = (
+    "#EXTVLCOPT:",
+    "#EXTGRP:",
+    "#KODIPROP:",
+    "#EXTHTTP:",
+    "#EXT-X-DEFINE:",
+    "#EXT-X-SESSION-DATA:",
+    "#EXT-X-SESSION-KEY:",
+)
+
+HLS_NON_CHANNEL_DIRECTIVES = (
+    "#EXT-X-VERSION:",
+    "#EXT-X-TARGETDURATION:",
+    "#EXT-X-MEDIA-SEQUENCE:",
+    "#EXT-X-DISCONTINUITY-SEQUENCE:",
+    "#EXT-X-PLAYLIST-TYPE:",
+    "#EXT-X-ENDLIST",
+    "#EXT-X-DISCONTINUITY",
+    "#EXT-X-BYTERANGE:",
+    "#EXT-X-MAP:",
+    "#EXT-X-KEY:",
+    "#EXT-X-PART:",
+    "#EXT-X-PRELOAD-HINT:",
+    "#EXT-X-SERVER-CONTROL:",
+    "#EXT-X-SKIP:",
+    "#EXT-X-PROGRAM-DATE-TIME:",
+    "#EXT-X-DATERANGE:",
+    "#EXT-X-GAP",
+    "#EXT-X-BITRATE:",
+    "#EXT-X-I-FRAMES-ONLY",
+    "#EXT-X-START:",
+    "#EXT-X-RENDITION-REPORT:",
+    "#EXT-X-IMAGE-STREAM-INF:",
+)
+
+
+def _is_preserved_directive(line):
+    upper = line.strip().upper()
+    return upper.startswith(PRESERVED_DIRECTIVE_PREFIXES)
+
+
+def _is_hls_non_channel_directive(line):
+    upper = line.strip().upper()
+    return upper.startswith(HLS_NON_CHANNEL_DIRECTIVES)
+
+
+def has_digit_index_in_path(url):
+    """Legacy helper retained from the original source."""
+    try:
+        path = urlsplit(url).path
+    except Exception:
+        path = url or ""
+
+    return bool(re.search(r"(?:^|[/_.-])\d+(?:[/_.-]|$)", path))
+
+
+def _is_channel_extinf(line):
+    return bool(re.search(
+        r'\b(?:tvg-id|tvg-name|group-title|tvg-logo|radio)\s*=',
+        line,
+        re.IGNORECASE,
+    ))
+
+
+def parse_m3u_content(content, source_name="unknown"):
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("Пустой источник")
+
+    lines = content.splitlines()
+    entries = []
+
+    current_meta = None
+    current_meta_line = None
+    current_directives = []
+
+    malformed = 0
+    standalone = 0
+    parsed = 0
+    skipped_hls_uris = 0
+
+    tvg_re = re.compile(
+        r'\btvg-id\s*=\s*"([^"]*)"',
+        re.IGNORECASE,
+    )
+
+    skip_next_variant_uri = False
+
+    def save(meta, url, line_number, directives):
+        nonlocal parsed, standalone
+
+        url = (url or "").strip()
+        if not url:
+            return
+
+        if meta:
+            parts = meta.split(",", 1)
+            name = parts[1].strip() if len(parts) > 1 else ""
+
+            match = tvg_re.search(meta)
+
+            key = (
+                match.group(1).strip().casefold()
+                if match and match.group(1).strip()
+                else url.casefold()
+            )
+        else:
+            name = ""
+            key = url.casefold()
+            standalone += 1
+
+        entries.append({
+            "extinf": meta or "",
+            "url": url,
+            "key": key,
+            "name": name,
+            "source_line": line_number,
+            "source": source_name,
+            "directives": list(directives or []),
+        })
+        parsed += 1
+
+    for line_number, raw_line in enumerate(lines, 1):
+        line = raw_line.strip()
+
+        if not line:
+            continue
+
+        upper = line.upper()
+
+        # In a master HLS playlist, the next bare URI after STREAM-INF
+        # is a variant playlist, not a TV channel.
+        if skip_next_variant_uri:
+            if line.startswith("#"):
+                continue
+
+            skipped_hls_uris += 1
+            skip_next_variant_uri = False
+            current_meta = None
+            current_meta_line = None
+            current_directives = []
+            continue
+
+        if upper.startswith("#EXT-X-STREAM-INF:"):
+            skip_next_variant_uri = True
+            current_meta = None
+            current_meta_line = None
+            current_directives = []
+            continue
+
+        # I-frame variant URIs are embedded in URI="...".
+        if upper.startswith("#EXT-X-I-FRAME-STREAM-INF:"):
+            skipped_hls_uris += 1
+            continue
+
+        # HLS segment EXTINF entries are not channel entries.
+        if upper.startswith("#EXTINF:"):
+            if current_meta is not None:
+                malformed += 1
+
+            if not _is_channel_extinf(line):
+                current_meta = None
+                current_meta_line = None
+                current_directives = []
+                continue
+
+            current_meta = line
+            current_meta_line = line_number
+            current_directives = []
+            continue
+
+        if line.startswith("#"):
+            if current_meta is not None and _is_preserved_directive(line):
+                current_directives.append(line)
+            continue
+
+        # Do not interpret HLS media segment URIs as standalone channels.
+        if _is_probable_hls_segment_uri(line, content):
+            skipped_hls_uris += 1
+            continue
+
+        save(
+            current_meta,
+            line,
+            current_meta_line if current_meta else line_number,
+            current_directives,
+        )
+
+        current_meta = None
+        current_meta_line = None
+        current_directives = []
+
+    if current_meta is not None:
+        malformed += 1
+
+        dlog(
+            "DREG_TITAN_2_8",
+            "M3U_TRAILING_EXTINF_WITHOUT_URL",
+            "WARNING",
+            source=source_name,
+            line=current_meta_line,
+        )
+
+    dlog(
+        "DREG_SKALA_4_0",
+        "M3U_PARSE_SUMMARY",
+        source=source_name,
+        lines=len(lines),
+        parsed=parsed,
+        standalone=standalone,
+        malformed_extinf=malformed,
+        skipped_hls_uris=skipped_hls_uris,
+    )
+
+    return entries
+
+
+def _is_probable_hls_segment_uri(line, content):
+    """
+    Detect media-segment paths only when the document is clearly an HLS
+    media playlist. A channel playlist containing EXT-X-DEFINE alone is
+    not classified as an HLS media playlist.
+    """
+
+    upper = content.upper()
+
+    media_markers = (
+        "#EXT-X-TARGETDURATION",
+        "#EXT-X-MEDIA-SEQUENCE",
+        "#EXT-X-BYTERANGE",
+        "#EXT-X-MAP:",
+        "#EXT-X-PART:",
+        "#EXT-X-PRELOAD-HINT:",
+        "#EXT-X-PLAYLIST-TYPE:VOD",
+        "#EXT-X-ENDLIST",
+    )
+
+    if not any(marker in upper for marker in media_markers):
+        return False
+
+    if re.search(r"\.(?:ts|m4s|cmfv|cmfa|aac|mp4)(?:\?|$)", line, re.I):
+        return True
+
+    # Relative HLS media segments may have no extension.
+    if not re.match(r"^https?://", line, re.I):
+        return True
+
+    return False
+
+
+# =============================================================================
+# DISNEY HLS HANDLER
+# =============================================================================
+
+def parse_disney_source(content, source_url):
+    """
+    Parse a channel-style playlist normally.
+
+    For a raw HLS master/media manifest, retain its manifest URL as one
+    logical Disney channel. Do not turn variants or media segments into
+    separate channels.
+    """
+
+    upper = content.upper()
+
+    hls_markers = (
+        "#EXT-X-TARGETDURATION",
+        "#EXT-X-MEDIA-SEQUENCE",
+        "#EXT-X-STREAM-INF",
+        "#EXT-X-PLAYLIST-TYPE",
+        "#EXT-X-ENDLIST",
+        "#EXT-X-I-FRAME-STREAM-INF",
+        "#EXT-X-MAP:",
+        "#EXT-X-KEY:",
+        "#EXT-X-BYTERANGE:",
+        "#EXT-X-PART:",
+        "#EXT-X-PRELOAD-HINT:",
+        "#EXT-X-DISCONTINUITY",
+        "#EXT-X-PROGRAM-DATE-TIME:",
+    )
+
+    is_hls_manifest = any(marker in upper for marker in hls_markers)
+
+    has_channel_metadata = bool(re.search(
+        r'#EXTINF:[^\r\n]*(?:tvg-id|tvg-name|group-title|tvg-logo)\s*=',
+        content,
+        re.IGNORECASE,
+    ))
+
+    if is_hls_manifest and not has_channel_metadata:
+        segment_count = sum(
+            1 for line in content.splitlines()
+            if line.strip()
+            and not line.strip().startswith("#")
+        )
+
+        dlog(
+            "DREG_TITAN_2_8",
+            "DISNEY_HLS_MANIFEST_DETECTED",
+            source_url=source_url,
+            segment_lines=segment_count,
+        )
+
+        return [{
+            "extinf": (
+                '#EXTINF:-1 group-title="Детские",Disney IPTV RU'
+            ),
+            "url": source_url,
+            "key": source_url.casefold(),
+            "name": "Disney IPTV RU",
+            "source_line": 1,
+            "source": "DISNEY_SOURCE_URL",
+            "directives": [],
+            "hls_manifest": True,
+        }]
+
+    return parse_m3u_content(content, "DISNEY_SOURCE_URL")
+
+# =============================================================================
 # TEXT NORMALIZATION / BLACKLIST / CATEGORIES / RTRS
 # =============================================================================
 

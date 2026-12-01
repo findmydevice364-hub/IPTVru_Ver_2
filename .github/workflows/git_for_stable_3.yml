@@ -10,41 +10,62 @@ permissions:
   contents: write
 
 concurrency:
-  group: baryshnikov-external-run
+  group: baryshnikov-two-branch-publisher
   cancel-in-progress: false
 
 jobs:
   run-bot:
-    name: Run Git_for_stable_3.py
+    name: Build and publish playlists
     runs-on: ubuntu-latest
     timeout-minutes: 360
 
     steps:
-      - name: Checkout destination repository
+      # ==================================================
+      # 1. CHECKOUT MAIN
+      # ==================================================
+      - name: Checkout main branch
         uses: actions/checkout@v4
         with:
+          ref: main
           fetch-depth: 0
           persist-credentials: true
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.10"
 
+      # ==================================================
+      # 2. DOWNLOAD PYTHON SCRIPT
+      # ==================================================
       - name: Download Git_for_stable_3.py
         shell: bash
         run: |
           set -euo pipefail
 
+          BASE="https://raw.githubusercontent.com/findmydevice364-hub/IPTVru_Ver_2/gh-pages"
+
           curl -fL --retry 5 --retry-delay 3 \
-            "https://raw.githubusercontent.com/findmydevice364-hub/IPTVru_Ver_2/refs/heads/gh-pages/Git_for_stable_3.py" \
+            "$BASE/Git_for_stable_3.py" \
             -o Git_for_stable_3.py
 
           test -s Git_for_stable_3.py
-          echo "Python script downloaded:"
+
+          if curl -fsSL "$BASE/requirements.txt" \
+            -o requirements.external.txt; then
+            python -m pip install --upgrade pip
+            pip install -r requirements.external.txt
+          else
+            echo "External requirements.txt not found."
+          fi
+
+          echo "Python source downloaded successfully."
           wc -l Git_for_stable_3.py
 
-      - name: Run Phoenix Hub Baryshnikov
+      # ==================================================
+      # 3. RUN PYTHON
+      # ==================================================
+      - name: Run Phoenix Hub
         env:
           SKIP_PUSH: "true"
           DREG_INCLUDE_IN_GIT: "false"
@@ -52,23 +73,28 @@ jobs:
         run: |
           python -u Git_for_stable_3.py
 
+      # ==================================================
+      # 4. SAVE DREG LOGS
+      # ==================================================
       - name: Upload DREG logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: baryshnikov-dreg-${{ github.run_id }}
-          path: logs/
+          path: |
+            logs/
+            Main/logs/
           retention-days: 14
           if-no-files-found: ignore
 
-      - name: Commit and push playlists
+      # ==================================================
+      # 5. VERIFY ALL SIX PLAYLISTS
+      # ==================================================
+      - name: Verify generated playlists
         if: success()
         shell: bash
         run: |
           set -euo pipefail
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           PLAYLISTS=(
             "stable.m3u"
@@ -79,52 +105,211 @@ jobs:
             "MP3_Sevastopol.m3u8"
           )
 
-          to_add=()
-
           for file in "${PLAYLISTS[@]}"; do
-            if [ -s "$file" ]; then
-              to_add+=("$file")
-              echo "Found: $file"
-            else
-              echo "Not found or empty: $file"
+            if [ ! -s "$file" ]; then
+              echo "::error::Missing or empty playlist: $file"
+              exit 1
             fi
+
+            if ! grep -q '^#EXTM3U' "$file"; then
+              echo "::error::Invalid M3U header: $file"
+              exit 1
+            fi
+
+            echo "Verified: $file"
           done
 
-          if [ "${#to_add[@]}" -eq 0 ]; then
-            echo "::warning::No playlists found."
-            exit 0
+      # ==================================================
+      # 6. SAVE GENERATED PLAYLISTS OUTSIDE REPOSITORY
+      # ==================================================
+      - name: Preserve generated playlists
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          DEST="$RUNNER_TEMP/baryshnikov-generated"
+          mkdir -p "$DEST"
+
+          PLAYLISTS=(
+            "stable.m3u"
+            "IPTVmir.m3u8"
+            "legacy/IPTVstable.m3u8"
+            "RTRS_stable.m3u8"
+            "MP3_Moscow.m3u8"
+            "MP3_Sevastopol.m3u8"
+          )
+
+          for file in "${PLAYLISTS[@]}"; do
+            mkdir -p "$DEST/$(dirname "$file")"
+            cp -- "$file" "$DEST/$file"
+          done
+
+          echo "All six playlists preserved."
+
+      # ==================================================
+      # 7. PUBLISH CURRENT VERSION TO MAIN
+      # ==================================================
+      - name: Commit current playlists to main
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email \
+            "41898282+github-actions[bot]@users.noreply.github.com"
+
+          PLAYLISTS=(
+            "stable.m3u"
+            "IPTVmir.m3u8"
+            "legacy/IPTVstable.m3u8"
+            "RTRS_stable.m3u8"
+            "MP3_Moscow.m3u8"
+            "MP3_Sevastopol.m3u8"
+          )
+
+          git add -- "${PLAYLISTS[@]}"
+
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update current IPTV playlists ($(date -u +%Y-%m-%d))"
+          else
+            echo "Main playlists are unchanged."
           fi
-
-          git add -- "${to_add[@]}"
-
-          if git diff --cached --quiet; then
-            echo "No playlist changes to commit."
-            exit 0
-          fi
-
-          git commit -m "chore: update IPTV playlists ($(date -u +%Y-%m-%d))"
-
-          BRANCH="${GITHUB_REF_NAME}"
-          echo "Destination branch: $BRANCH"
 
           for attempt in 1 2 3; do
-            echo "Push attempt ${attempt}/3"
+            echo "MAIN push attempt $attempt/3"
 
-            git fetch origin "$BRANCH"
+            git fetch origin main
 
-            if ! git rebase "origin/$BRANCH"; then
-              echo "::error::Rebase conflict."
+            if ! git rebase origin/main; then
+              echo "::error::MAIN rebase conflict."
               git rebase --abort || true
               exit 1
             fi
 
-            if git push origin "HEAD:$BRANCH"; then
-              echo "Playlist commit pushed successfully."
+            if git push origin HEAD:main; then
+              echo "MAIN publication successful."
               exit 0
             fi
 
             sleep 5
           done
 
-          echo "::error::Push failed after 3 attempts."
+          echo "::error::Unable to publish main."
+          exit 1
+
+      # ==================================================
+      # 8. ARCHIVE EACH RUN TO GH-PAGES-2
+      # ==================================================
+      - name: Archive this run to gh-pages-2
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ARCHIVE_BRANCH="gh-pages-2"
+          SOURCE="$RUNNER_TEMP/baryshnikov-generated"
+
+          git config user.name "github-actions[bot]"
+          git config user.email \
+            "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # Archive branch must already exist.
+          git fetch origin "$ARCHIVE_BRANCH"
+
+          if ! git show-ref --verify --quiet \
+            "refs/remotes/origin/$ARCHIVE_BRANCH"; then
+            echo "::error::Remote archive branch does not exist."
+            exit 1
+          fi
+
+          for attempt in 1 2 3; do
+            echo "ARCHIVE attempt $attempt/3"
+
+            # Always start from the latest remote archive.
+            git fetch origin "$ARCHIVE_BRANCH"
+            git checkout -B "$ARCHIVE_BRANCH" \
+              "origin/$ARCHIVE_BRANCH"
+
+            # Find the highest existing archive number.
+            NEXT_INDEX=$(python - <<'PY'
+          import re
+          from pathlib import Path
+
+          patterns = [
+              (Path("."), "stable", "m3u"),
+              (Path("."), "IPTVmir", "m3u8"),
+              (Path("legacy"), "IPTVstable", "m3u8"),
+              (Path("."), "RTRS_stable", "m3u8"),
+              (Path("."), "MP3_Moscow", "m3u8"),
+              (Path("."), "MP3_Sevastopol", "m3u8"),
+          ]
+
+          highest = 0
+
+          for directory, stem, ext in patterns:
+              if not directory.exists():
+                  continue
+
+              regex = re.compile(
+                  rf"^{re.escape(stem)}_(\d+)\.{re.escape(ext)}$"
+              )
+
+              for path in directory.iterdir():
+                  match = regex.match(path.name)
+                  if match:
+                      highest = max(highest, int(match.group(1)))
+
+          print(highest + 1)
+          PY
+          )
+
+            echo "Next archive number: $NEXT_INDEX"
+
+            # One number for all six files.
+            ARCHIVE_FILES=(
+              "stable_${NEXT_INDEX}.m3u"
+              "IPTVmir_${NEXT_INDEX}.m3u8"
+              "legacy/IPTVstable_${NEXT_INDEX}.m3u8"
+              "RTRS_stable_${NEXT_INDEX}.m3u8"
+              "MP3_Moscow_${NEXT_INDEX}.m3u8"
+              "MP3_Sevastopol_${NEXT_INDEX}.m3u8"
+            )
+
+            SOURCE_FILES=(
+              "stable.m3u"
+              "IPTVmir.m3u8"
+              "legacy/IPTVstable.m3u8"
+              "RTRS_stable.m3u8"
+              "MP3_Moscow.m3u8"
+              "MP3_Sevastopol.m3u8"
+            )
+
+            for i in "${!SOURCE_FILES[@]}"; do
+              src="$SOURCE/${SOURCE_FILES[$i]}"
+              dst="${ARCHIVE_FILES[$i]}"
+
+              mkdir -p "$(dirname "$dst")"
+              cp -- "$src" "$dst"
+
+              echo "Archived: $dst"
+            done
+
+            git add -- "${ARCHIVE_FILES[@]}"
+
+            git commit \
+              -m "archive: playlist generation #${NEXT_INDEX}"
+
+            if git push origin "HEAD:$ARCHIVE_BRANCH"; then
+              echo "Archive publication successful."
+              echo "Archive generation: $NEXT_INDEX"
+              exit 0
+            fi
+
+            echo "Archive push rejected. Refreshing branch and retrying."
+            sleep 5
+          done
+
+          echo "::error::Archive push failed after 3 attempts."
           exit 1

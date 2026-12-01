@@ -1651,7 +1651,152 @@ def parse_m3u_content(content, source_name="unknown"):
             current_directives = []
             continue
 
-        if line.start
+        if line.startswith("#"):
+            if current_meta is not None and _is_preserved_directive(line):
+                current_directives.append(line)
+            continue
+
+        # Do not interpret HLS media segment URIs as standalone channels.
+        if _is_probable_hls_segment_uri(line, content):
+            skipped_hls_uris += 1
+            continue
+
+        save(
+            current_meta,
+            line,
+            current_meta_line if current_meta else line_number,
+            current_directives,
+        )
+
+        current_meta = None
+        current_meta_line = None
+        current_directives = []
+
+    if current_meta is not None:
+        malformed += 1
+
+        dlog(
+            "DREG_TITAN_2_8",
+            "M3U_TRAILING_EXTINF_WITHOUT_URL",
+            "WARNING",
+            source=source_name,
+            line=current_meta_line,
+        )
+
+    dlog(
+        "DREG_SKALA_4_0",
+        "M3U_PARSE_SUMMARY",
+        source=source_name,
+        lines=len(lines),
+        parsed=parsed,
+        standalone=standalone,
+        malformed_extinf=malformed,
+        skipped_hls_uris=skipped_hls_uris,
+    )
+
+    return entries
+
+
+def _is_probable_hls_segment_uri(line, content):
+    """
+    Detect media-segment paths only when the document is clearly an HLS
+    media playlist. A channel playlist containing EXT-X-DEFINE alone is
+    not classified as an HLS media playlist.
+    """
+
+    upper = content.upper()
+
+    media_markers = (
+        "#EXT-X-TARGETDURATION",
+        "#EXT-X-MEDIA-SEQUENCE",
+        "#EXT-X-BYTERANGE",
+        "#EXT-X-MAP:",
+        "#EXT-X-PART:",
+        "#EXT-X-PRELOAD-HINT:",
+        "#EXT-X-PLAYLIST-TYPE:VOD",
+        "#EXT-X-ENDLIST",
+    )
+
+    if not any(marker in upper for marker in media_markers):
+        return False
+
+    if re.search(r"\.(?:ts|m4s|cmfv|cmfa|aac|mp4)(?:\?|$)", line, re.I):
+        return True
+
+    # Relative HLS media segments may have no extension.
+    if not re.match(r"^https?://", line, re.I):
+        return True
+
+    return False
+
+
+# =============================================================================
+# DISNEY HLS HANDLER
+# =============================================================================
+
+def parse_disney_source(content, source_url):
+    """
+    Parse a channel-style playlist normally.
+
+    For a raw HLS master/media manifest, retain its manifest URL as one
+    logical Disney channel. Do not turn variants or media segments into
+    separate channels.
+    """
+
+    upper = content.upper()
+
+    hls_markers = (
+        "#EXT-X-TARGETDURATION",
+        "#EXT-X-MEDIA-SEQUENCE",
+        "#EXT-X-STREAM-INF",
+        "#EXT-X-PLAYLIST-TYPE",
+        "#EXT-X-ENDLIST",
+        "#EXT-X-I-FRAME-STREAM-INF",
+        "#EXT-X-MAP:",
+        "#EXT-X-KEY:",
+        "#EXT-X-BYTERANGE:",
+        "#EXT-X-PART:",
+        "#EXT-X-PRELOAD-HINT:",
+        "#EXT-X-DISCONTINUITY",
+        "#EXT-X-PROGRAM-DATE-TIME:",
+    )
+
+    is_hls_manifest = any(marker in upper for marker in hls_markers)
+
+    has_channel_metadata = bool(re.search(
+        r'#EXTINF:[^\r\n]*(?:tvg-id|tvg-name|group-title|tvg-logo)\s*=',
+        content,
+        re.IGNORECASE,
+    ))
+
+    if is_hls_manifest and not has_channel_metadata:
+        segment_count = sum(
+            1 for line in content.splitlines()
+            if line.strip()
+            and not line.strip().startswith("#")
+        )
+
+        dlog(
+            "DREG_TITAN_2_8",
+            "DISNEY_HLS_MANIFEST_DETECTED",
+            source_url=source_url,
+            segment_lines=segment_count,
+        )
+
+        return [{
+            "extinf": (
+                '#EXTINF:-1 group-title="Детские",Disney IPTV RU'
+            ),
+            "url": source_url,
+            "key": source_url.casefold(),
+            "name": "Disney IPTV RU",
+            "source_line": 1,
+            "source": "DISNEY_SOURCE_URL",
+            "directives": [],
+            "hls_manifest": True,
+        }]
+
+    return parse_m3u_content(content, "DISNEY_SOURCE_URL")
 
 # =============================================================================
 # TEXT NORMALIZATION / BLACKLIST / CATEGORIES / RTRS
@@ -2430,4 +2575,3 @@ def build_rtrs_stable(
     atomic_write_text(
         target_path,
         "\n".join(header + lines).rstrip()
-

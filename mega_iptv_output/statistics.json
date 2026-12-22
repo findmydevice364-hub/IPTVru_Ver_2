@@ -1,16 +1,16 @@
 {
-  "channels": 2665,
-  "russian_channels": 537,
+  "channels": 2621,
+  "russian_channels": 493,
   "target_channels": 20000,
   "target_russian_channels": 10000,
-  "stream_urls": 2986,
-  "alive_stream_urls": 1832,
+  "stream_urls": 2941,
+  "alive_stream_urls": 1811,
   "channels_with_12plus_pool": 0,
   "channels_with_12plus_alive": 0,
   "sources": 7,
   "epg_sources": 28,
-  "channels_with_epg": 2646,
-  "epg_matched_by_epg_one": 2075,
+  "channels_with_epg": 2602,
+  "epg_matched_by_epg_one": 2031,
   "epg_matched_by_teleguide": 0,
-  "generated_at": 1797847991
+  "generated_at": 1797933591
 }

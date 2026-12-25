@@ -85307,3 +85307,71 @@
 2026-12-24 09:59:09,426 | INFO | STABLE STATE: 0 active mappings
 2026-12-24 09:59:09,426 | INFO | OUTPUT: /home/runner/work/IPTVru_Ver_2/IPTVru_Ver_2/mega_iptv_output
 2026-12-24 09:59:09,426 | INFO | ========================================================================
+2026-12-25 09:56:09,419 | INFO | ========================================================================
+2026-12-25 09:56:09,419 | INFO | RU IPTV MEGA PARSER
+2026-12-25 09:56:09,419 | INFO | TARGET: >= 20000 channels / >= 10000 Russian
+2026-12-25 09:56:09,420 | INFO | ALTERNATIVES TARGET: >= 12 per channel, no upper limit
+2026-12-25 09:56:09,420 | INFO | ========================================================================
+2026-12-25 09:56:09,467 | WARNING | iptv-org playlist index failed: HTTP Error 503: Backend.max_conn reached
+2026-12-25 09:56:09,467 | INFO | SOURCES: 7
+2026-12-25 09:56:09,759 | WARNING | SOURCE FAIL [1/7] https://naggdd.github.io/iptv/ru.m3u :: <HTTPError 404: 'Not Found'>
+2026-12-25 09:56:09,769 | WARNING | SOURCE FAIL [2/7] https://smolnp.github.io/IPTVru/IPTVru.m3u :: <HTTPError 404: 'Not Found'>
+2026-12-25 09:56:09,821 | INFO | SOURCE 3/7: https://dearbulut.github.io/iptv/playlists/country/ru.m3u -> records=427 epg=1
+2026-12-25 09:56:09,840 | INFO | SOURCE 4/7: https://iptv-org.github.io/iptv/countries/ru.m3u -> records=427 epg=0
+2026-12-25 09:56:09,894 | INFO | SOURCE 5/7: https://raw.githubusercontent.com/substanc1/iptv-russia/main/streams/ru.m3u -> records=422 epg=0
+2026-12-25 09:56:10,037 | INFO | SOURCE 6/7: https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/playlist_russia.m3u8 -> records=59 epg=101
+2026-12-25 09:56:11,267 | INFO | SOURCE 7/7: https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8 -> records=2193 epg=101
+2026-12-25 09:56:44,481 | INFO | CHANNELS AFTER MERGE: 2633
+2026-12-25 09:56:44,482 | INFO | EPG FETCH: https://epg.one/epg2.xml.gz
+2026-12-25 09:56:50,946 | INFO | EPG FETCH: https://www.teleguide.info/download/new3/xmltv.xml.gz
+2026-12-25 09:57:09,468 | WARNING | EPG failed https://www.teleguide.info/download/new3/xmltv.xml.gz: The read operation timed out
+2026-12-25 09:57:09,468 | INFO | EPG FETCH: https://dearbulut.github.io/iptv/epg/ru.xml.gz
+2026-12-25 09:57:09,591 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_AL1.xml.gz
+2026-12-25 09:57:09,819 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_ALJAZEERA1.xml.gz
+2026-12-25 09:57:09,879 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_ALL_SOURCES1.xml.gz
+2026-12-25 09:57:10,342 | WARNING | EPG failed https://epgshare01.online/epgshare01/epg_ripper_ALL_SOURCES1.xml.gz: response exceeds 157286400 bytes: https://epgshare01.online/epgshare01/epg_ripper_ALL_SOURCES1.xml.gz
+2026-12-25 09:57:10,342 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_AR1.xml.gz
+2026-12-25 09:57:10,485 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_ASIANTELEVISION1.xml.gz
+2026-12-25 09:57:10,584 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_AT1.xml.gz
+2026-12-25 09:57:11,069 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_AU1.xml.gz
+2026-12-25 09:57:11,970 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_BA1.xml.gz
+2026-12-25 09:57:12,447 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_BE2.xml.gz
+2026-12-25 09:57:14,703 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_BEIN1.xml.gz
+2026-12-25 09:57:14,798 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_BG1.xml.gz
+2026-12-25 09:57:14,966 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_BR1.xml.gz
+2026-12-25 09:57:15,394 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_CA1.xml.gz
+2026-12-25 09:57:15,432 | WARNING | EPG failed https://epgshare01.online/epgshare01/epg_ripper_CA1.xml.gz: HTTP Error 404: Not Found
+2026-12-25 09:57:15,433 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_CH1.xml.gz
+2026-12-25 09:57:16,941 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_CL1.xml.gz
+2026-12-25 09:57:17,124 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_CO1.xml.gz
+2026-12-25 09:57:17,309 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_CR1.xml.gz
+2026-12-25 09:57:17,498 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_CY1.xml.gz
+2026-12-25 09:57:17,736 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_CZ1.xml.gz
+2026-12-25 09:57:18,960 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_DE1.xml.gz
+2026-12-25 09:57:19,582 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_DELUXEMUSIC1.xml.gz
+2026-12-25 09:57:19,631 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_DIRECTVSPORTS1.xml.gz
+2026-12-25 09:57:19,681 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_DISTROTV1.xml.gz
+2026-12-25 09:57:19,735 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_DK1.xml.gz
+2026-12-25 09:57:20,026 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_DO1.xml.gz
+2026-12-25 09:57:20,186 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_DRAFTKINGS1.xml.gz
+2026-12-25 09:57:20,295 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_DUMMY_CHANNELS.xml.gz
+2026-12-25 09:57:20,434 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_EC1.xml.gz
+2026-12-25 09:57:20,569 | INFO | EPG FETCH: https://epgshare01.online/epgshare01/epg_ripper_EG1.xml.gz
+2026-12-25 09:57:20,623 | WARNING | EPG failed https://epgshare01.online/epgshare01/epg_ripper_EG1.xml.gz: HTTP Error 404: Not Found
+2026-12-25 10:02:33,873 | INFO | EPG: loaded_sets=28
+2026-12-25 10:02:33,878 | INFO | STREAM CHECK: 2865 unique URLs, workers=256
+2026-12-25 10:02:33,927 | INFO | STREAM CHECK: cache hit=0 network=2865
+2026-12-25 10:03:01,789 | INFO | STREAM CHECK: 1000/2865
+2026-12-25 10:03:22,214 | INFO | STREAM CHECK: 2000/2865
+2026-12-25 10:03:22,365 | INFO | GENERATING STRICTLY STABLE PLAYLIST...
+2026-12-25 10:03:22,366 | INFO | STABLE STATE: 0 saved channel mappings loaded.
+2026-12-25 10:03:22,366 | INFO | STRICTLY STABLE PLAYLIST: 0 verified entries written.
+2026-12-25 10:03:22,367 | INFO | STRICTLY STABLE STATE: 0 active mappings saved.
+2026-12-25 10:03:22,461 | INFO | ========================================================================
+2026-12-25 10:03:22,461 | INFO | FINISHED
+2026-12-25 10:03:22,461 | INFO | CHANNELS: 2633 | RU: 531 | STREAMS: 2865 | ALIVE: 1815
+2026-12-25 10:03:22,462 | INFO | >=12 pool: 0 | >=12 alive: 0
+2026-12-25 10:03:22,462 | INFO | STABLE: 0 verified entries
+2026-12-25 10:03:22,462 | INFO | STABLE STATE: 0 active mappings
+2026-12-25 10:03:22,462 | INFO | OUTPUT: /home/runner/work/IPTVru_Ver_2/IPTVru_Ver_2/mega_iptv_output
+2026-12-25 10:03:22,462 | INFO | ========================================================================
